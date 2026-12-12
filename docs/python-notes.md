@@ -105,3 +105,9 @@ header = ("日期", "加权价", "加权价")
 assert header.index("加权价") == 1
 assert [i for i, name in enumerate(header) if name == "加权价"] == [1, 2]
 ```
+
+## `Mapping` 表示按键查询的接口
+
+`collections.abc.Mapping` 描述字典一类对象的查询和遍历能力，例如 `prices[day]`、`prices.get(day)`、`prices.items()` 和 `len(prices)`。普通 `dict` 符合这个接口。
+
+`Mapping[date, Optional[float]]` 表示键是日期，值是浮点数或 `None`。函数入参用 `Mapping`，意味着它只依赖查询接口。实际传入的 `dict` 仍然可以修改。需要在函数内增删或更新键值时，可以用 `MutableMapping` 表达这个要求。
