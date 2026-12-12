@@ -115,3 +115,10 @@ assert [i for i, name in enumerate(header) if name == "加权价"] == [1, 2]
 `Mapping` 还有其他实现。`MappingProxyType(prices)` 给字典提供一个只读视图。`ChainMap(overrides, defaults)` 把多张表当作一张查，先查 `overrides`，缺键时接着查 `defaults`。
 
 入参标注为 `Mapping` 时，这些对象和普通字典都可以直接传入。入参标注为 `dict` 时，表达的是具体接收字典。如果所有调用方都传字典，写 `dict` 也合理。
+
+## 字典排序与浅拷贝
+
+- `sorted(prices)` 遍历字典的键，返回排好序的键列表。原字典保留原来的遍历顺序。
+- `dict(prices)` 创建一个新字典，保留原有的键值对应关系和遍历顺序。这是浅拷贝。给新字典的某个键重新赋值只改新字典。如果两份字典共享的值是列表，并且直接修改这个列表的内容，两边都能看到变化。
+
+收益代码用 `trading_days` 按日期处理数据，用 `filled_prices` 保存插值结果。价格值是浮点数或 `None`，补值只需要给副本中的键重新赋值。
