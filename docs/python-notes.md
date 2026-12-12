@@ -90,3 +90,18 @@ assert C.__mro__ == (C, A, B, object)
 
 - `src/` 是 source 的缩写，常用来集中放应用或库的源码。Python 的一种布局是把包放在 `src/my_app/`，把测试放在根目录的 `tests/`。配置并安装该包后，用 `import my_app`。
 - `utils.py` 或 `utils/` 用来放多个模块共用的小型辅助函数。具有明确职责的代码用职责命名更容易查找，例如交易日对齐可放在 `trading_calendar.py`。
+
+## 从 Excel 行迭代器取表头并查列
+
+在 [`market_data/prices.py`](../market_data/prices.py) 中，`sheet.iter_rows(min_row=2, max_row=2, values_only=True)` 创建一个逐行产出的迭代器。范围只包含 Excel 第 2 行，`values_only=True` 使每行产出一个单元格值的元组。[openpyxl 文档](https://openpyxl.readthedocs.io/en/stable/api/openpyxl.worksheet.worksheet.html#openpyxl.worksheet.worksheet.Worksheet.iter_rows)
+
+`next(rows, ())` 取迭代器的下一项，也就是整行。迭代器已经耗尽时返回默认值 `()`。迭代器可以根据需要生成下一行，无须先建一张行列表。[Python 文档](https://docs.python.org/3/builtins/functions.html#next)
+
+列表和元组都有 `.index(value)`。它返回从 0 开始的第一个匹配位置，缺值时抛出 `ValueError`。要找出全部同名列，可以用 `enumerate` 同时遍历下标和值。[Python 序列操作](https://docs.python.org/3/builtins/stdtypes.html#common-sequence-operations)
+
+```python
+header = ("日期", "加权价", "加权价")
+
+assert header.index("加权价") == 1
+assert [i for i, name in enumerate(header) if name == "加权价"] == [1, 2]
+```
