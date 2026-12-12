@@ -129,6 +129,14 @@ assert [i for i, name in enumerate(header) if name == "加权价"] == [1, 2]
 
 先在目标目录下创建临时目录，把内容写完并关闭临时文件，再调用 `temporary_path.replace(output_path)`。这样，写入失败时已有输出仍可用，成功时目标路径一次切换到新文件。临时目录放在目标目录下面，让两条路径位于同一文件系统，便于原子替换。`with TemporaryDirectory(...)` 在退出时清理临时目录。
 
+## 从标准输入执行 Python 及其权限边界
+
+- **文件创建权限。** `os.umask(0o077)` 设置进程的创建掩码。从请求的权限位扣去掩码后，常见的文件权限 `0o666` 变成 `0o600`，目录权限 `0o777` 变成 `0o700`。这一步管新建时的默认权限，实际结果还受请求权限和文件系统规则影响。[umask 手册](https://manpages.debian.org/testing/manpages-dev/umask.2.en.html#DESCRIPTION)
+- **进程资源限制。** `setrlimit` 接收 `(软限制, 硬限制)`。软限制是当前执行的上限，硬限制约束软限制能调到多高。Linux 的 `RLIMIT_NPROC` 按真实用户 ID 统计已有线程，同一用户下其他程序的线程也计入。普通进程无法调高自己的硬限制，内核对特权进程有例外。[Python resource 文档](https://docs.python.org/3/library/resource.html#resource.setrlimit) · [Linux getrlimit 手册](https://man7.org/linux/man-pages/man2/getrlimit.2.html#DESCRIPTION)
+- **读取、编译、执行。** `sys.stdin.buffer.read()` 读取到输入结束，得到 `bytes`。`compile(source, "<agent-python>", "exec")` 把语句编译成代码对象，虚拟文件名用于回溯定位。`exec(code, {"__name__": "__main__"})` 用这份字典作为执行时的全局和局部命名空间，Python 会补入内置对象。[Python compile 文档](https://docs.python.org/3/builtins/functions.html#compile) · [Python exec 文档](https://docs.python.org/3/builtins/functions.html#exec)
+
+命名空间决定代码运行时能直接解析哪些名字。执行进程能访问哪些文件和网络，以及可用多少 CPU 和内存，取决于 Python 外层的权限、隔离和资源限制。判断整个执行环境能否承载不可信代码，要看这些限制实际在哪里施加。
+
 ## 待复习
 
 - [ ] `openpyxl` 的用法
