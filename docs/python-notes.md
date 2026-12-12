@@ -1,0 +1,79 @@
+# Python 复习笔记
+
+Signal 项目里遇到的 Python 基础用法。后续遇到新的问题，继续补在这一份笔记里。
+
+## 函数参数里的 `*`、`*args` 和 `**kwargs`
+
+- 定义里的单独 `*` 表示后面的参数只能按名字传入。[`experiment.py`](../experiment.py) 中的调用写作 `run_experiment(propose, rank, get_candidate_key=key_fn)`。能否省略取决于有没有默认值。
+- 定义里的 `*args` 把多余的位置参数收进元组，`**kwargs` 把多余的关键字参数收进字典。进入函数后可以直接使用这些容器。
+- 调用里的 `*args` 和 `**kwargs` 把已经收集的参数展开，常用来原样转交给另一个函数。
+
+```python
+def show(*args, **kwargs):
+    return args, kwargs.get("name", "匿名")
+
+def forward(*args, **kwargs):
+    return show(*args, **kwargs)
+
+assert forward(10, 20, name="小明") == ((10, 20), "小明")
+```
+
+## `Callable`、`TypeVar` 和常见类型标注
+
+- `Callable[[int], str]` 表示接收一个整数并返回字符串的可调用对象。项目里的 `collections.abc.Callable` 和常见的 `typing.Callable` 都能表达这种签名。
+- `Candidate = TypeVar("Candidate")` 定义一个类型变量。同一个 `Candidate` 出现在 `propose` 的返回值和 `rank` 的输入里，供类型检查器检查两者能否接起来。`Generic[Candidate]` 则让类也能使用这个类型参数，例如 `ExperimentResult[str]`。
+- `tuple[int, ...]` 表示任意长度的整数元组。`tuple[int, str]` 表示固定两个元素，类型依次为整数和字符串。
+- `Optional[int]` 表示值可以是整数或 `None`。在函数签名里，`value: Optional[int] = None` 的默认值才让调用者可以省略 `value`。
+
+这些类型标注主要供阅读和静态检查。Python 通常不会根据它们自动检查实参。
+
+## `@dataclass(frozen=True)`
+
+`@dataclass` 根据标注过的字段生成构造方法、可读的对象表示以及按字段比较的相等判断。`frozen=True` 禁止给已有字段重新赋值。默认的相等比较配合 `frozen=True` 会生成哈希方法。[`candidate_key.py`](../candidate_key.py) 里的两个字段都可哈希，所以 `CandidateKey` 可以放进集合或作为字典键。
+
+```python
+from candidate_key import CandidateKey, SignalHead
+
+first = CandidateKey("random_forest", SignalHead.RANGE)
+another = CandidateKey("random_forest", SignalHead.RANGE)
+assert first == another
+assert len({first, another}) == 1
+```
+
+组合身份只由模型家族和输出头决定，因此阈值调整不会改变组合的 `CandidateKey`。`frozen=True` 冻结的是字段的赋值。若字段里放的是列表，列表本身仍然可变。
+
+## `Enum` 与 `class SignalHead(str, Enum)`
+
+`Enum` 定义一组固定选项。`SignalHead.RANGE.name` 是 `"RANGE"`，`.value` 是 `"range"`，`SignalHead("range")` 可以根据值找到成员。传入未定义的值会抛出 `ValueError`。
+
+当前代码同时继承 `str` 和 `Enum`，所以成员本身也可以参与字符串比较。普通 `Enum` 也可以保存字符串值，需要字符串时显式取 `.value`。对混合继承的版本，混用成员和字符串做集合元素或字典键时，两者可能被当作同一个键。
+
+```python
+from candidate_key import SignalHead
+
+assert SignalHead("range") is SignalHead.RANGE
+assert SignalHead.RANGE.value == "range"
+assert len({SignalHead.RANGE, "range"}) == 1
+```
+
+## 多继承遇到同名方法
+
+`class C(A, B)` 继承两个父类。Python 按方法解析顺序（MRO）查找同名方法，使用找到的第一个定义。这个顺序可以通过 `C.__mro__` 查看。
+
+```python
+class A:
+    def label(self):
+        return "A"
+
+class B:
+    def label(self):
+        return "B"
+
+class C(A, B):
+    pass
+
+assert C().label() == "A"
+assert C.__mro__ == (C, A, B, object)
+```
+
+把父类顺序换成 `C(B, A)`，这里就会先找到 `B.label`。`super()` 会沿当前实例类型的 MRO，从当前方法所属的类之后继续查找。若继承关系无法排出一致顺序，定义类时会抛出 `TypeError`。
