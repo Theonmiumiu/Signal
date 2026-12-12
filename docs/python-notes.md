@@ -122,3 +122,10 @@ assert [i for i, name in enumerate(header) if name == "加权价"] == [1, 2]
 - `dict(prices)` 创建一个新字典，保留原有的键值对应关系和遍历顺序。这是浅拷贝。给新字典的某个键重新赋值只改新字典。如果两份字典共享的值是列表，并且直接修改这个列表的内容，两边都能看到变化。
 
 收益代码用 `trading_days` 按日期处理数据，用 `filled_prices` 保存插值结果。价格值是浮点数或 `None`，补值只需要给副本中的键重新赋值。
+
+## 待复习
+
+- [ ] `openpyxl` 的用法
+- [ ] `zipfile` 的用法
+- [ ] `pathlib` 的用法
+- [ ] `datetime` 的用法
