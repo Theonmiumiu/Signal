@@ -27,6 +27,12 @@ assert forward(10, 20, name="小明") == ((10, 20), "小明")
 
 这些类型标注主要供阅读和静态检查。Python 通常不会根据它们自动检查实参。
 
+### `Generic` 给类声明类型参数
+
+`ExperimentResult[Candidate]` 表示结果对象保留候选的具体类型。如果一次调用产生的是字符串候选，类型检查器可以把结果推断为 `ExperimentResult[str]`，并知道 `final_candidates` 的元素是字符串。这样既能提供准确的编辑器补全，也能在运行前发现把候选误当成其他类型的用法。
+
+`Generic` 不参与候选排序或稳态判断，也不会在构造结果时自动检查元素类型。项目确定只使用一种正式候选类型后，可以用该类直接标注字段和函数签名。
+
 ## `@dataclass(frozen=True)`
 
 `@dataclass` 根据标注过的字段生成构造方法、可读的对象表示以及按字段比较的相等判断。`frozen=True` 禁止给已有字段重新赋值。默认的相等比较配合 `frozen=True` 会生成哈希方法。[`candidate_key.py`](../candidate_key.py) 里的两个字段都可哈希，所以 `CandidateKey` 可以放进集合或作为字典键。
