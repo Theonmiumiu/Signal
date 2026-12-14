@@ -1,0 +1,65 @@
+from contextlib import ExitStack
+import os
+from pathlib import Path
+from shutil import which
+import subprocess
+from tempfile import TemporaryDirectory
+from typing import Optional
+from uuid import uuid4
+
+
+class DockerSandbox:
+    """Run one experiment container with a persistent workspace volume."""
+
+    def __init__(self, image: str = "python:3.13-slim") -> None:
+        self._image = image
+        self._docker: tuple[str, ...] = ()
+        self._cleanup: Optional[ExitStack] = None
+        self.container_name: Optional[str] = None
+        self.workspace_volume: Optional[str] = None
+
+    def __enter__(self) -> "DockerSandbox":
+        if self._cleanup is not None:
+            raise RuntimeError("The Docker sandbox is already running")
+
+        executable = which("docker")
+        if executable is None:
+            raise RuntimeError("Docker CLI is unavailable")
+        socket = Path.home() / ".docker/run/docker.sock"
+        if not socket.is_socket():
+            raise RuntimeError("Docker Desktop is not running")
+
+        run_id = uuid4().hex
+        self.container_name = f"signal-sandbox-{run_id}"
+        self.workspace_volume = f"signal-workspace-{run_id}"
+
+        with ExitStack() as startup:
+            config = startup.enter_context(TemporaryDirectory())
+            self._docker = (executable, "--config", config, "--host", f"unix://{socket}")
+            startup.callback(self._control, "rm", "--force", self.container_name, check=False)
+            self._control(
+                "run", "--detach", "--rm", "--init", "--name", self.container_name,
+                "--pull=never", "--network=none", "--ipc=none", "--read-only",
+                "--cap-drop=ALL", "--security-opt=no-new-privileges",
+                "--cpus=2", "--memory=2g", "--pids-limit=96", "--log-driver=none",
+                "--mount", f"type=volume,source={self.workspace_volume},target=/workspace",
+                "--entrypoint", "sleep", self._image, "infinity",
+            )
+            self._cleanup = startup.pop_all()
+        return self
+
+    def __exit__(self, *exception: object) -> None:
+        if self._cleanup is not None:
+            cleanup, self._cleanup = self._cleanup, None
+            cleanup.close()
+
+    def _control(self, *arguments: str, check: bool = True) -> None:
+        try:
+            result = subprocess.run(
+                [*self._docker, *arguments], capture_output=True, text=True,
+                timeout=15, env={"PATH": os.defpath},
+            )
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError("Docker did not respond in time") from error
+        if check and result.returncode:
+            raise RuntimeError(result.stderr.strip() or "Docker operation failed")
