@@ -9,7 +9,7 @@ from .prices import load_intraday_vwap
 from .returns import calculate_forward_returns
 
 
-def write_training_samples(
+def write_samples(
     price_path: Path,
     news_path: Path,
     output_path: Path,
@@ -17,16 +17,16 @@ def write_training_samples(
     start: date,
     end: date,
 ) -> Path:
-    """Write one JSON line per training date with a forward return and news window."""
+    """Write dated headlines and forward returns for one inclusive period."""
     if start > end:
-        raise ValueError("The training start date must be on or before its end date")
+        raise ValueError("The sample start date must be on or before its end date")
     if output_path.resolve() in (price_path.resolve(), news_path.resolve()):
-        raise ValueError("The training dataset must use a separate output path")
+        raise ValueError("The dataset must use a separate output path")
 
     prices = load_intraday_vwap(price_path)
     trading_days = sorted(prices)
-    training_prices = {day: prices[day] for day in trading_days if start <= day <= end}
-    returns = calculate_forward_returns(training_prices)
+    period_prices = {day: prices[day] for day in trading_days if start <= day <= end}
+    returns = calculate_forward_returns(period_prices)
     news = load_news_headlines(news_path)
     publication_times = [headline.published_at for headline in news]
 
