@@ -1,23 +1,35 @@
 from contextlib import ExitStack
 from csv import writer
+from functools import partial
 from io import StringIO
+import json
 import os
 from pathlib import Path
 from shutil import which
 import subprocess
 from tempfile import TemporaryDirectory, TemporaryFile
+from threading import Thread
 from typing import Optional
 from uuid import uuid4
+
+from .loop import Tool
 
 ROLE_UIDS = {"a": 10001, "b": 10002}
 DATASET_NAMES = {"a": "training_samples.jsonl", "b": "validation_samples.jsonl"}
 BASH_JOB_DIRECTORY = ".bash-jobs"
+_BASH_WAIT_SECONDS = 1
+_BASH_PREVIEW_BYTES = 8_192
 _BASH_LAUNCHER = """
 umask 077 && ulimit -u 32 || exit
 log_directory="$1/$2"
 mkdir -p -- "$1" && mkdir -- "$log_directory" || exit
 exec > "$log_directory/stdout.log" 2> "$log_directory/stderr.log" || exit
 exec bash --noprofile --norc -s
+"""
+_BASH_PREVIEW = """
+set -e
+if [ -f "$1/stdout.log" ]; then tail -c "$2" -- "$1/stdout.log"; fi
+if [ -f "$1/stderr.log" ]; then tail -c "$2" -- "$1/stderr.log" >&2; fi
 """
 
 
@@ -120,6 +132,69 @@ class DockerSandbox:
                 env={"PATH": os.defpath},
             )
         return job_id, process
+
+    def bash_tool(self, role: str) -> Tool:
+        if role not in ROLE_UIDS:
+            raise ValueError("Bash requires agent a or b")
+        return Tool(
+            name="run_bash",
+            description=(
+                "Run Bash in your private workspace. If the command exits during a brief wait, "
+                "status is 'exited' and the response includes exit_code, stdout, and stderr. "
+                "If it is still running, status is 'running' and the command continues in the "
+                "background. Both responses include job_id, stdout_path, and stderr_path. "
+                "Output can be truncated in the response. Use another Bash command to read the "
+                "logs at stdout_path or stderr_path while the job runs or after it exits."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {"command": {"type": "string", "description": "Bash commands to execute"}},
+                "required": ["command"],
+                "additionalProperties": False,
+            },
+            run=partial(self.run_bash, role),
+        )
+
+    def run_bash(self, role: str, command: str) -> str:
+        job_id, process = self.start_bash_job(role, command)
+        log_directory = f"{BASH_JOB_DIRECTORY}/{job_id}"
+        result: dict[str, object] = {
+            "job_id": job_id,
+            "stdout_path": f"{log_directory}/stdout.log",
+            "stderr_path": f"{log_directory}/stderr.log",
+        }
+        try:
+            stdout, stderr = process.communicate(timeout=_BASH_WAIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            Thread(target=process.communicate, daemon=True).start()
+            result["status"] = "running"
+            return json.dumps(result, ensure_ascii=False)
+
+        result.update(status="exited", exit_code=process.returncode)
+        uid = ROLE_UIDS[role]
+        try:
+            preview = subprocess.run(
+                [
+                    *self._docker, "exec", "--user", f"{uid}:{uid}", str(self.container_name),
+                    "timeout", "1", "bash", "--noprofile", "--norc", "-c", _BASH_PREVIEW,
+                    "signal-preview", f"/workspace/{role}/{log_directory}", str(_BASH_PREVIEW_BYTES + 1),
+                ],
+                capture_output=True, timeout=2, env={"PATH": os.defpath},
+            )
+        except subprocess.TimeoutExpired:
+            result["output_error"] = "Timed out reading the output preview"
+        else:
+            stdout += preview.stdout
+            stderr += preview.stderr
+            if preview.returncode != 0:
+                result["output_error"] = "Could not read the complete output preview"
+
+        result.update(
+            stdout=stdout[-_BASH_PREVIEW_BYTES:].decode("utf-8", errors="replace"),
+            stderr=stderr[-_BASH_PREVIEW_BYTES:].decode("utf-8", errors="replace"),
+            output_truncated=max(len(stdout), len(stderr)) > _BASH_PREVIEW_BYTES,
+        )
+        return json.dumps(result, ensure_ascii=False)
 
     def _dataset_mounts(self) -> list[str]:
         mounts: list[str] = []
