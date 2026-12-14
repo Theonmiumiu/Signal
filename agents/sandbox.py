@@ -1,4 +1,6 @@
 from contextlib import ExitStack
+from csv import writer
+from io import StringIO
 import os
 from pathlib import Path
 from shutil import which
@@ -8,13 +10,21 @@ from typing import Optional
 from uuid import uuid4
 
 ROLE_UIDS = {"a": 10001, "b": 10002}
+DATASET_NAMES = {"a": "training_samples.jsonl", "b": "validation_samples.jsonl"}
 
 
 class DockerSandbox:
     """Run one experiment container with a persistent workspace volume."""
 
-    def __init__(self, image: str = "python:3.13-slim") -> None:
+    def __init__(
+        self,
+        image: str = "python:3.13-slim",
+        *,
+        training_samples: Optional[Path] = None,
+        validation_samples: Optional[Path] = None,
+    ) -> None:
         self._image = image
+        self._datasets = {"a": training_samples, "b": validation_samples}
         self._docker: tuple[str, ...] = ()
         self._cleanup: Optional[ExitStack] = None
         self.container_name: Optional[str] = None
@@ -31,6 +41,7 @@ class DockerSandbox:
         if not socket.is_socket():
             raise RuntimeError("Docker Desktop is not running")
 
+        dataset_mounts = self._dataset_mounts()
         run_id = uuid4().hex
         self.container_name = f"signal-sandbox-{run_id}"
         self.workspace_volume = f"signal-workspace-{run_id}"
@@ -45,14 +56,25 @@ class DockerSandbox:
                 "--cap-drop=ALL", "--cap-add=CHOWN", "--security-opt=no-new-privileges",
                 "--cpus=2", "--memory=2g", "--pids-limit=96", "--log-driver=none",
                 "--mount", f"type=volume,source={self.workspace_volume},target=/workspace",
+                *dataset_mounts,
                 "--entrypoint", "sleep", self._image, "infinity",
             )
             setup = ("exec", "--user", "0:0", self.container_name)
             self._control(*setup, "chmod", "0711", "/workspace")
             for role, uid in ROLE_UIDS.items():
                 workspace = f"/workspace/{role}"
-                self._control(*setup, "mkdir", "-m", "0700", workspace)
+                self._control(*setup, "mkdir", "-p", workspace)
+                self._control(*setup, "chmod", "0700", workspace)
                 self._control(*setup, "chown", f"{uid}:{uid}", workspace)
+                if self._datasets[role] is not None:
+                    dataset = f"{workspace}/{DATASET_NAMES[role]}"
+                    try:
+                        self._control(
+                            "exec", "--user", f"{uid}:{uid}", self.container_name,
+                            "test", "-r", dataset,
+                        )
+                    except RuntimeError as error:
+                        raise RuntimeError(f"Agent {role.upper()} cannot read {dataset}") from error
             self._cleanup = startup.pop_all()
         return self
 
@@ -60,6 +82,21 @@ class DockerSandbox:
         if self._cleanup is not None:
             cleanup, self._cleanup = self._cleanup, None
             cleanup.close()
+
+    def _dataset_mounts(self) -> list[str]:
+        mounts: list[str] = []
+        for role, dataset in self._datasets.items():
+            if dataset is None:
+                continue
+            source = dataset.resolve(strict=True)
+            if not source.is_file():
+                raise ValueError(f"Dataset for agent {role.upper()} must be a file")
+            mount = StringIO()
+            writer(mount, lineterminator="\n").writerow(
+                ("type=bind", f"source={source}", f"target=/workspace/{role}/{DATASET_NAMES[role]}", "readonly")
+            )
+            mounts.extend(("--mount", mount.getvalue().removesuffix("\n")))
+        return mounts
 
     def _control(self, *arguments: str, check: bool = True) -> None:
         try:
