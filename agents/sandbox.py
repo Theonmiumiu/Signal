@@ -24,7 +24,15 @@ umask 077 && ulimit -u 32 || exit
 log_directory="$1/$2"
 mkdir -p -- "$1" && mkdir -- "$log_directory" || exit
 exec > "$log_directory/stdout.log" 2> "$log_directory/stderr.log" || exit
-exec bash --noprofile --norc -s
+write_status() {
+    printf '{"status":"%s","exit_code":%s}\\n' "$1" "$2" > "$log_directory/.status.json.tmp" &&
+        mv -fT -- "$log_directory/.status.json.tmp" "$log_directory/status.json"
+}
+write_status running null || exit
+bash --noprofile --norc -s
+exit_code=$?
+write_status exited "$exit_code"
+exit "$exit_code"
 """
 _BASH_PREVIEW = """
 set -e
@@ -105,7 +113,7 @@ class DockerSandbox:
             cleanup.close()
 
     def start_bash_job(self, role: str, command: str) -> tuple[str, subprocess.Popen[bytes]]:
-        """Start a job whose stdout and stderr are saved in the role's workspace."""
+        """Start a job that records status and output in the role's workspace."""
         container = self.container_name
         if self._cleanup is None or container is None:
             raise RuntimeError("The Docker sandbox is not running")
@@ -142,9 +150,9 @@ class DockerSandbox:
                 "Run Bash in your private workspace. If the command exits during a brief wait, "
                 "status is 'exited' and the response includes exit_code, stdout, and stderr. "
                 "If it is still running, status is 'running' and the command continues in the "
-                "background. Both responses include job_id, stdout_path, and stderr_path. "
-                "Output can be truncated in the response. Use another Bash command to read the "
-                "logs at stdout_path or stderr_path while the job runs or after it exits."
+                "background. Both responses include job_id, status_path, stdout_path, and stderr_path. "
+                "Use Bash to read status_path for the latest status and the exit code once the job exits. "
+                "Output can be truncated in the response. Read stdout_path and stderr_path for the full logs."
             ),
             parameters={
                 "type": "object",
@@ -160,6 +168,7 @@ class DockerSandbox:
         log_directory = f"{BASH_JOB_DIRECTORY}/{job_id}"
         result: dict[str, object] = {
             "job_id": job_id,
+            "status_path": f"{log_directory}/status.json",
             "stdout_path": f"{log_directory}/stdout.log",
             "stderr_path": f"{log_directory}/stderr.log",
         }
