@@ -7,6 +7,8 @@ from tempfile import TemporaryDirectory
 from typing import Optional
 from uuid import uuid4
 
+ROLE_UIDS = {"a": 10001, "b": 10002}
+
 
 class DockerSandbox:
     """Run one experiment container with a persistent workspace volume."""
@@ -40,11 +42,17 @@ class DockerSandbox:
             self._control(
                 "run", "--detach", "--rm", "--init", "--name", self.container_name,
                 "--pull=never", "--network=none", "--ipc=none", "--read-only",
-                "--cap-drop=ALL", "--security-opt=no-new-privileges",
+                "--cap-drop=ALL", "--cap-add=CHOWN", "--security-opt=no-new-privileges",
                 "--cpus=2", "--memory=2g", "--pids-limit=96", "--log-driver=none",
                 "--mount", f"type=volume,source={self.workspace_volume},target=/workspace",
                 "--entrypoint", "sleep", self._image, "infinity",
             )
+            setup = ("exec", "--user", "0:0", self.container_name)
+            self._control(*setup, "chmod", "0711", "/workspace")
+            for role, uid in ROLE_UIDS.items():
+                workspace = f"/workspace/{role}"
+                self._control(*setup, "mkdir", "-m", "0700", workspace)
+                self._control(*setup, "chown", f"{uid}:{uid}", workspace)
             self._cleanup = startup.pop_all()
         return self
 
