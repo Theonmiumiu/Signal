@@ -5,12 +5,13 @@ import os
 from pathlib import Path
 from shutil import which
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from typing import Optional
 from uuid import uuid4
 
 ROLE_UIDS = {"a": 10001, "b": 10002}
 DATASET_NAMES = {"a": "training_samples.jsonl", "b": "validation_samples.jsonl"}
+_BASH_LAUNCHER = "umask 077 && ulimit -u 32 && exec bash --noprofile --norc -s"
 
 
 class DockerSandbox:
@@ -63,9 +64,10 @@ class DockerSandbox:
             self._control(*setup, "chmod", "0711", "/workspace")
             for role, uid in ROLE_UIDS.items():
                 workspace = f"/workspace/{role}"
-                self._control(*setup, "mkdir", "-p", workspace)
-                self._control(*setup, "chmod", "0700", workspace)
-                self._control(*setup, "chown", f"{uid}:{uid}", workspace)
+                temporary = f"{workspace}/tmp"
+                self._control(*setup, "mkdir", "-p", temporary)
+                self._control(*setup, "chmod", "0700", workspace, temporary)
+                self._control(*setup, "chown", f"{uid}:{uid}", temporary, workspace)
                 if self._datasets[role] is not None:
                     dataset = f"{workspace}/{DATASET_NAMES[role]}"
                     try:
@@ -82,6 +84,32 @@ class DockerSandbox:
         if self._cleanup is not None:
             cleanup, self._cleanup = self._cleanup, None
             cleanup.close()
+
+    def start_bash(self, role: str, command: str) -> subprocess.Popen[bytes]:
+        """Start Bash in the role's workspace and let the caller drain its output."""
+        container = self.container_name
+        if self._cleanup is None or container is None:
+            raise RuntimeError("The Docker sandbox is not running")
+        uid = ROLE_UIDS.get(role)
+        if uid is None:
+            raise ValueError("Bash requires agent a or b")
+        if not command.strip():
+            raise ValueError("Bash command must not be empty")
+
+        workspace = f"/workspace/{role}"
+        with TemporaryFile() as source:
+            source.write(command.encode("utf-8"))
+            source.seek(0)
+            return subprocess.Popen(
+                [
+                    *self._docker, "exec", "--interactive", "--user", f"{uid}:{uid}",
+                    "--workdir", workspace, "--env", f"HOME={workspace}",
+                    "--env", f"TMPDIR={workspace}/tmp", container,
+                    "bash", "--noprofile", "--norc", "-c", _BASH_LAUNCHER,
+                ],
+                stdin=source, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                env={"PATH": os.defpath},
+            )
 
     def _dataset_mounts(self) -> list[str]:
         mounts: list[str] = []
