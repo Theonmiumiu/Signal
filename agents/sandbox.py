@@ -11,7 +11,14 @@ from uuid import uuid4
 
 ROLE_UIDS = {"a": 10001, "b": 10002}
 DATASET_NAMES = {"a": "training_samples.jsonl", "b": "validation_samples.jsonl"}
-_BASH_LAUNCHER = "umask 077 && ulimit -u 32 && exec bash --noprofile --norc -s"
+BASH_JOB_DIRECTORY = ".bash-jobs"
+_BASH_LAUNCHER = """
+umask 077 && ulimit -u 32 || exit
+log_directory="$1/$2"
+mkdir -p -- "$1" && mkdir -- "$log_directory" || exit
+exec > "$log_directory/stdout.log" 2> "$log_directory/stderr.log" || exit
+exec bash --noprofile --norc -s
+"""
 
 
 class DockerSandbox:
@@ -85,31 +92,34 @@ class DockerSandbox:
             cleanup, self._cleanup = self._cleanup, None
             cleanup.close()
 
-    def start_bash(self, role: str, command: str) -> subprocess.Popen[bytes]:
-        """Start Bash in the role's workspace and let the caller drain its output."""
+    def start_bash_job(self, role: str, command: str) -> tuple[str, subprocess.Popen[bytes]]:
+        """Start a job whose stdout and stderr are saved in the role's workspace."""
         container = self.container_name
         if self._cleanup is None or container is None:
             raise RuntimeError("The Docker sandbox is not running")
         uid = ROLE_UIDS.get(role)
         if uid is None:
             raise ValueError("Bash requires agent a or b")
-        if not command.strip():
+        if not isinstance(command, str) or not command.strip():
             raise ValueError("Bash command must not be empty")
 
+        job_id = uuid4().hex
         workspace = f"/workspace/{role}"
         with TemporaryFile() as source:
             source.write(command.encode("utf-8"))
             source.seek(0)
-            return subprocess.Popen(
+            process = subprocess.Popen(
                 [
                     *self._docker, "exec", "--interactive", "--user", f"{uid}:{uid}",
                     "--workdir", workspace, "--env", f"HOME={workspace}",
                     "--env", f"TMPDIR={workspace}/tmp", container,
                     "bash", "--noprofile", "--norc", "-c", _BASH_LAUNCHER,
+                    "signal-bash", BASH_JOB_DIRECTORY, job_id,
                 ],
                 stdin=source, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 env={"PATH": os.defpath},
             )
+        return job_id, process
 
     def _dataset_mounts(self) -> list[str]:
         mounts: list[str] = []
