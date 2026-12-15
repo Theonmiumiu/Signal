@@ -2,12 +2,15 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
+from functools import partial
 from pathlib import Path
 
 from agents.loop import AgentLoop
+from agents.proposals import CandidateSubmission, propose_candidates
+from agents.rankings import rank_candidates
 from agents.runtime import create_agent_loops
 from agents.sandbox import DockerSandbox
-from experiment import prepare_experiment_samples
+from experiment import ExperimentResult, prepare_experiment_samples, run_experiment
 
 
 @dataclass(frozen=True)
@@ -15,6 +18,14 @@ class ExperimentRuntime:
     agent_a: AgentLoop
     agent_b: AgentLoop
     sandbox: DockerSandbox
+
+    def run(self, *, k: int) -> ExperimentResult[CandidateSubmission]:
+        """Run all rounds with the same two agents and their shared sandbox."""
+        return run_experiment(
+            propose=partial(propose_candidates, self.agent_a, k=k, sandbox=self.sandbox),
+            rank=partial(rank_candidates, self.agent_b),
+            get_candidate_key=lambda candidate: candidate.key,
+        )
 
 
 @contextmanager
