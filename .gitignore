@@ -13,3 +13,6 @@ __pycache__/
 
 # Local API configuration
 /.env
+
+# Generated experiment samples
+/runs/
