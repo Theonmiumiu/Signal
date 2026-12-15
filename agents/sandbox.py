@@ -4,7 +4,7 @@ from functools import partial
 from io import StringIO
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from shutil import which
 import subprocess
 from tempfile import TemporaryDirectory, TemporaryFile
@@ -38,6 +38,37 @@ _BASH_PREVIEW = """
 set -e
 if [ -f "$1/stdout.log" ]; then tail -c "$2" -- "$1/stdout.log"; fi
 if [ -f "$1/stderr.log" ]; then tail -c "$2" -- "$1/stderr.log" >&2; fi
+"""
+
+
+# Only the host's publishing process runs with this group.
+PUBLISH_GID = 10003
+_PUBLISH_MODELS = """
+import json
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+
+sources = [Path(name) for name in json.load(sys.stdin)]
+for index, source in enumerate(sources):
+    field = f"Candidate [{index}].model_path"
+    if not source.is_relative_to("submissions") or source.resolve() != source.absolute():
+        print(f"{field} must stay under submissions/ without symbolic links")
+        sys.exit()
+    if not source.is_file():
+        print(f"{field} does not name an existing regular model file")
+        sys.exit()
+
+with TemporaryDirectory(dir="/workspace/models") as directory:
+    batch = Path(directory) / "batch"
+    batch.mkdir()
+    for index, source in enumerate(sources):
+        model = batch / f"{index}{source.suffix}"
+        os.link(source, model)
+        model.chmod(0o444)
+    published = batch.rename(sys.argv[1])
+    published.chmod(0o555)
 """
 
 
@@ -89,6 +120,7 @@ class DockerSandbox:
             )
             setup = ("exec", "--user", "0:0", self.container_name)
             self._control(*setup, "chmod", "0711", "/workspace")
+            self._control(*setup, "install", "-d", "-m", "0731", "-g", str(PUBLISH_GID), "/workspace/models")
             for role, uid in ROLE_UIDS.items():
                 workspace = f"/workspace/{role}"
                 temporary = f"{workspace}/tmp"
@@ -205,6 +237,21 @@ class DockerSandbox:
         )
         return json.dumps(result, ensure_ascii=False)
 
+    def publish_models(self, paths: tuple[PurePosixPath, ...]) -> tuple[PurePosixPath, ...]:
+        """Publish A's selected model files in submission order on the shared volume."""
+        if self._cleanup is None or self.container_name is None:
+            raise RuntimeError("The Docker sandbox is not running")
+        batch = PurePosixPath("/workspace/models") / uuid4().hex
+        error = self._control(
+            "exec", "--interactive", "--user", f"{ROLE_UIDS['a']}:{PUBLISH_GID}",
+            "--workdir", "/workspace/a", self.container_name,
+            "python", "-I", "-c", _PUBLISH_MODELS, str(batch),
+            input_text=json.dumps([str(path) for path in paths]),
+        )
+        if error:
+            raise ValueError(error.strip())
+        return tuple(batch / f"{index}{path.suffix}" for index, path in enumerate(paths))
+
     def _dataset_mounts(self) -> list[str]:
         mounts: list[str] = []
         for role, dataset in self._datasets.items():
@@ -220,13 +267,14 @@ class DockerSandbox:
             mounts.extend(("--mount", mount.getvalue().removesuffix("\n")))
         return mounts
 
-    def _control(self, *arguments: str, check: bool = True) -> None:
+    def _control(self, *arguments: str, check: bool = True, input_text: Optional[str] = None) -> str:
         try:
             result = subprocess.run(
-                [*self._docker, *arguments], capture_output=True, text=True,
+                [*self._docker, *arguments], capture_output=True, input=input_text, encoding="utf-8",
                 timeout=15, env={"PATH": os.defpath},
             )
         except subprocess.TimeoutExpired as error:
             raise RuntimeError("Docker did not respond in time") from error
         if check and result.returncode:
             raise RuntimeError(result.stderr.strip() or "Docker operation failed")
+        return result.stdout
