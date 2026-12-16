@@ -241,6 +241,33 @@ class DockerSandbox:
         result = self._jobs.wait(role, job_ids, timeout_ms)
         return json.dumps(result, ensure_ascii=False)
 
+    def require_idle(self, role: str) -> None:
+        """Reject a handoff while the submitting agent still has work in the sandbox."""
+        if self._cleanup is None or self.container_name is None:
+            raise RuntimeError("The Docker sandbox is not running")
+        uid = ROLE_UIDS[role]
+        # A newly launched Docker command may not have a container PID yet.
+        job_ids = self._jobs.running_ids(role)
+        if job_ids:
+            raise ValueError(
+                f"Unfinished Bash jobs. Use wait_job with job_ids={json.dumps(job_ids)} "
+                "and repeat with the remaining IDs until all jobs finish"
+            )
+
+        # Detached children can outlive Bash. Check every thread, even if its leader exited.
+        processes = self._control(
+            "exec", "--user", "0:0", self.container_name, "ps", "-eL", "-o", "uid=,pid=,state=",
+        )
+        rows = [line.split() for line in processes.splitlines()]
+        if not rows or any(len(row) != 3 or not row[0].isdigit() or not row[1].isdigit() for row in rows):
+            raise RuntimeError("Could not verify sandbox processes from ps output")
+        pids = {pid for owner, pid, state in rows if owner == str(uid) and state not in ("Z", "X")}
+        if pids:
+            raise ValueError(
+                f"Your processes are still running (PIDs {', '.join(sorted(pids))}). "
+                "Inspect them with ps and wait for them to exit or stop unneeded processes"
+            )
+
     def publish_models(self, paths: tuple[PurePosixPath, ...]) -> tuple[PurePosixPath, ...]:
         """Publish A's selected model files in submission order on the shared volume."""
         if self._cleanup is None or self.container_name is None:

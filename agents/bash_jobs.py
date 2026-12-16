@@ -78,6 +78,14 @@ class BashJobs:
             self._jobs[role, job_id] = job
         Thread(target=job.collect, args=(self._changed,), daemon=True).start()
 
+    def running_ids(self, role: str) -> list[str]:
+        """List unfinished jobs without consuming their output."""
+        with self._changed:
+            return [
+                job.job_id for (owner, _), job in self._jobs.items()
+                if owner == role and job.exit_code is None
+            ]
+
     def wait(self, role: str, job_ids: list[str], timeout_ms: int) -> dict:
         if not isinstance(job_ids, list) or not job_ids:
             raise ValueError("job_ids must be a nonempty list")

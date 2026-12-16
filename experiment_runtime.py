@@ -25,7 +25,7 @@ class ExperimentRuntime:
         """Run all rounds with the same two agents and their shared sandbox."""
         return run_experiment(
             propose=partial(propose_candidates, self.agent_a, k=k, sandbox=self.sandbox),
-            rank=partial(rank_candidates, self.agent_b),
+            rank=partial(rank_candidates, self.agent_b, sandbox=self.sandbox),
             get_candidate_key=lambda candidate: candidate.key,
         )
 

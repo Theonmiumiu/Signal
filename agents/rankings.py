@@ -2,11 +2,14 @@ import json
 
 from .loop import AgentLoop
 from .proposals import CandidateSubmission
+from .sandbox import DockerSandbox
 
 
 def rank_candidates(
     agent: AgentLoop,
     candidates: tuple[CandidateSubmission, ...],
+    *,
+    sandbox: DockerSandbox,
 ) -> tuple[int, ...]:
     """Ask B to evaluate the published models and return their indices, best first."""
     k = len(candidates)
@@ -35,14 +38,17 @@ def rank_candidates(
         "Use the model's signal and calibrated return distribution to choose a position "
         "before applying that row's forward_return to measure performance. "
         "Apply the risk preferences and evaluation rule in your system instructions "
-        "consistently across candidates and rounds. Wait for all evaluations to finish. "
+        "consistently across candidates and rounds. Complete all evaluations and ensure "
+        "all your processes have exited before submitting. "
         f"{instructions} Candidates in submission order follow.\n{json.dumps(models, ensure_ascii=False)}"
     )
     corrections_left = 2
     while True:
         reply = agent.run_turn(request)
         try:
-            return _parse_ranking(reply, k)
+            ranking = _parse_ranking(reply, k)
+            sandbox.require_idle("b")
+            return ranking
         except ValueError as error:
             if corrections_left == 0:
                 raise

@@ -40,7 +40,8 @@ def propose_candidates(
         "Include the fitted headline preprocessing, predictor, signal head, any thresholds, "
         "and the calibrated distribution relating signals to returns. "
         "Verify that each file loads and predicts in a fresh Python process using just that file "
-        "and the installed libraries. Wait for all submitted models to finish saving before replying. "
+        "and the installed libraries. Finish saving the models and ensure all your processes, "
+        "including other experiments, have exited before submitting. "
         "Set model_path relative to /workspace/a, for example submissions/linear.pkl. "
         f"Return only a JSON array of {k} entries with model_family, signal_head, and model_path fields. "
         f"Use one of {SIGNAL_HEADS} for signal_head. "
@@ -52,6 +53,7 @@ def propose_candidates(
         reply = agent.run_turn(request)
         try:
             candidates = _parse_candidates(reply, k)
+            sandbox.require_idle("a")
             paths = sandbox.publish_models(tuple(candidate.model_path for candidate in candidates))
         except ValueError as error:
             if corrections_left == 0:
