@@ -77,7 +77,7 @@ class DockerSandbox:
 
     def __init__(
         self,
-        image: str = "python:3.13-slim",
+        image: str = "signal-sandbox:py313-cpu",
         *,
         training_samples: Optional[Path] = None,
         validation_samples: Optional[Path] = None,

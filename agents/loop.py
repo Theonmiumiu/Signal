@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import json
 from typing import Literal, Optional, Union
 
-MAX_MODEL_CALLS_PER_TURN = 8
+MAX_MODEL_CALLS_PER_TURN = 64
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,11 @@ class AgentLoop:
         call_model: Callable[..., Union[str, Message]],
         *,
         tools: tuple[Tool, ...] = (),
+        max_model_calls_per_turn: int = MAX_MODEL_CALLS_PER_TURN,
     ) -> None:
+        if max_model_calls_per_turn < 1:
+            raise ValueError("The model call limit must be positive")
+        self._max_model_calls_per_turn = max_model_calls_per_turn
         self._call_model = call_model
         self._tools = {tool.name: tool for tool in tools}
         self._messages = (Message("system", system_prompt),)
@@ -47,7 +51,7 @@ class AgentLoop:
         """Execute requested tools and save the completed turn."""
         messages = [*self._messages, Message("user", user_input)]
         options = {"tools": tuple(self._tools.values())} if self._tools else {}
-        for _ in range(MAX_MODEL_CALLS_PER_TURN):
+        for _ in range(self._max_model_calls_per_turn):
             reply = self._call_model(tuple(messages), **options)
             if isinstance(reply, str):
                 reply = Message("assistant", reply)
