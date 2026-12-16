@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date
 from functools import partial
 from pathlib import Path
+from typing import Optional
 
 from agents.loop import AgentLoop
 from agents.proposals import CandidateSubmission, propose_candidates
@@ -18,6 +19,7 @@ class ExperimentRuntime:
     agent_a: AgentLoop
     agent_b: AgentLoop
     sandbox: DockerSandbox
+    transcript_dir: Optional[Path] = None
 
     def run(self, *, k: int) -> ExperimentResult[CandidateSubmission]:
         """Run all rounds with the same two agents and their shared sandbox."""
@@ -45,7 +47,12 @@ def open_experiment_runtime(
         training_period=training_period, validation_period=validation_period,
     )
     with DockerSandbox(training_samples=training_samples, validation_samples=validation_samples) as sandbox:
+        transcript_dir = training_samples.parent / "transcripts"
+        transcript_dir.mkdir()
         agent_a, agent_b = create_agent_loops(
             sandbox, system_prompt_a=system_prompt_a, system_prompt_b=system_prompt_b,
+            transcript_dir=transcript_dir,
         )
-        yield ExperimentRuntime(agent_a=agent_a, agent_b=agent_b, sandbox=sandbox)
+        yield ExperimentRuntime(
+            agent_a=agent_a, agent_b=agent_b, sandbox=sandbox, transcript_dir=transcript_dir,
+        )

@@ -21,7 +21,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run one Signal experiment with inclusive YYYY-MM-DD periods.")
     parser.add_argument("--prices", type=Path, required=True, help="Intraday VWAP workbook")
     parser.add_argument("--news", type=Path, required=True, help="News ZIP or directory")
-    parser.add_argument("--output-root", type=Path, default=Path("runs"), help="Sample directory (default: runs)")
+    parser.add_argument(
+        "--output-root", type=Path, default=Path("runs"), help="Sample and transcript directory (default: runs)",
+    )
     parser.add_argument("--training-period", nargs=2, type=date.fromisoformat, required=True, metavar=("START", "END"))
     parser.add_argument("--validation-period", nargs=2, type=date.fromisoformat, required=True, metavar=("START", "END"))
     parser.add_argument("--prompt-a", type=_read_prompt, required=True, metavar="FILE", help="A's system prompt")
@@ -41,7 +43,11 @@ def main() -> None:
         system_prompt_b=args.prompt_b,
     ) as runtime:
         result = runtime.run(k=args.k)
-        report = {"workspace_volume": runtime.sandbox.workspace_volume, **asdict(result)}
+        report = {
+            "workspace_volume": runtime.sandbox.workspace_volume,
+            "transcript_dir": runtime.transcript_dir,
+            **asdict(result),
+        }
 
     print(json.dumps(report, ensure_ascii=False, default=str, indent=2))
 
