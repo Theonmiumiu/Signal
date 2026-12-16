@@ -38,6 +38,7 @@ class AgentLoop:
         call_model: Callable[..., Union[str, Message]],
         *,
         tools: tuple[Tool, ...] = (),
+        on_message: Optional[Callable[[Message], None]] = None,
         max_model_calls_per_turn: int = MAX_MODEL_CALLS_PER_TURN,
     ) -> None:
         if max_model_calls_per_turn < 1:
@@ -45,23 +46,31 @@ class AgentLoop:
         self._max_model_calls_per_turn = max_model_calls_per_turn
         self._call_model = call_model
         self._tools = {tool.name: tool for tool in tools}
-        self._messages = (Message("system", system_prompt),)
+        self._on_message = on_message
+        self._messages = (self._record(Message("system", system_prompt)),)
+
+    def _record(self, message: Message) -> Message:
+        """Record each new message immediately, even if the turn later fails."""
+        if self._on_message is not None:
+            self._on_message(message)
+        return message
 
     def run_turn(self, user_input: str) -> str:
         """Execute requested tools and save the completed turn."""
-        messages = [*self._messages, Message("user", user_input)]
+        messages = [*self._messages, self._record(Message("user", user_input))]
         options = {"tools": tuple(self._tools.values())} if self._tools else {}
         for _ in range(self._max_model_calls_per_turn):
             reply = self._call_model(tuple(messages), **options)
             if isinstance(reply, str):
                 reply = Message("assistant", reply)
-            messages.append(reply)
+            messages.append(self._record(reply))
             if not reply.tool_calls:
                 self._messages = tuple(messages)
                 return reply.content
 
             for call in reply.tool_calls:
-                messages.append(self._run_tool(call))
+                result = self._run_tool(call)
+                messages.append(self._record(result))
 
         raise RuntimeError("The model exceeded the per-turn call limit")
 
