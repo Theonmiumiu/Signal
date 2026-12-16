@@ -29,7 +29,7 @@ write_status() {
         mv -fT -- "$log_directory/.status.json.tmp" "$log_directory/status.json"
 }
 write_status running null || exit
-bash --noprofile --norc -s
+bash --noprofile --norc -O globstar -s
 exit_code=$?
 write_status exited "$exit_code"
 exit "$exit_code"
@@ -144,6 +144,22 @@ class DockerSandbox:
             cleanup, self._cleanup = self._cleanup, None
             cleanup.close()
 
+    def run_file_tool(self, role: str, operation: str, path: str, **arguments: object) -> str:
+        """Run trusted file operations as the same user and in the same directory as Bash."""
+        if self._cleanup is None or self.container_name is None:
+            raise RuntimeError("The Docker sandbox is not running")
+        if role not in ROLE_UIDS or operation not in ("read", "write", "edit"):
+            raise ValueError("Unknown agent or file operation")
+        if not isinstance(path, str) or not path:
+            raise ValueError("path must be a nonempty string")
+        uid = ROLE_UIDS[role]
+        program = Path(__file__).with_name("file_ops.py").read_text(encoding="utf-8")
+        return self._control(
+            "exec", "--interactive", "--user", f"{uid}:{uid}", "--workdir", f"/workspace/{role}",
+            self.container_name, "python", "-I", "-c", program, operation,
+            input_text=json.dumps({"path": path, **arguments}),
+        )
+
     def start_bash_job(self, role: str, command: str) -> tuple[str, subprocess.Popen[bytes]]:
         """Start a job that records status and output in the role's workspace."""
         container = self.container_name
@@ -179,11 +195,12 @@ class DockerSandbox:
         return Tool(
             name="run_bash",
             description=(
-                "Run Bash in your private workspace. If the command exits during a brief wait, "
+                "Run Bash in your private workspace. Use **/*.py for recursive globbing, find for "
+                "file paths and grep for content. If the command exits during a brief wait, "
                 "status is 'exited' and the response includes exit_code, stdout, and stderr. "
                 "If it is still running, status is 'running' and the command continues in the "
                 "background. Both responses include job_id, status_path, stdout_path, and stderr_path. "
-                "Use Bash to read status_path for the latest status and the exit code once the job exits. "
+                "Read status_path for the latest status and the exit code once the job exits. "
                 "Output can be truncated in the response. Read stdout_path and stderr_path for the full logs."
             ),
             parameters={
