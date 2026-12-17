@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import json
 from typing import Literal, Optional, Union
 
-MAX_MODEL_CALLS_PER_TURN = 64
+MAX_MODEL_CALLS_PER_TURN = 128
 
 
 @dataclass(frozen=True)
@@ -19,6 +19,7 @@ class Message:
     content: str
     tool_calls: tuple[ToolCall, ...] = ()
     tool_call_id: Optional[str] = None
+    reasoning_content: Optional[str] = None
 
 
 @dataclass(frozen=True)

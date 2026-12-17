@@ -1,5 +1,4 @@
 from pathlib import Path
-from typing import Union
 
 from dotenv import dotenv_values
 from openai import OpenAI, omit
@@ -11,8 +10,8 @@ def call_model(
     messages: tuple[Message, ...],
     *,
     tools: tuple[Tool, ...] = (),
-) -> Union[str, Message]:
-    """Send the agent's messages and return text or the model's tool requests."""
+) -> Message:
+    """Return the assistant message with any reasoning and tool calls."""
     config = dotenv_values(Path(__file__).resolve().parents[1] / ".env")
     settings: dict[str, str] = {}
     for name in ("BASE_URL", "API_KEY", "MODEL_NAME", "TEMPERATURE", "TOP_P"):
@@ -24,6 +23,8 @@ def call_model(
     request_messages = []
     for message in messages:
         payload: dict[str, object] = {"role": message.role, "content": message.content}
+        if message.role == "assistant" and message.reasoning_content is not None:
+            payload["reasoning_content"] = message.reasoning_content
         if message.tool_calls:
             payload["tool_calls"] = [
                 {
@@ -61,13 +62,17 @@ def call_model(
     if not completion.choices:
         raise ValueError("The model returned no text")
     reply = completion.choices[0].message
-    if reply.tool_calls:
-        calls = []
-        for call in reply.tool_calls:
-            if call.type != "function":
-                raise ValueError("The model requested an unsupported tool type")
-            calls.append(ToolCall(call.id, call.function.name, call.function.arguments))
-        return Message("assistant", reply.content or "", tool_calls=tuple(calls))
-    if not reply.content or not reply.content.strip():
+    calls = []
+    for call in reply.tool_calls or ():
+        if call.type != "function":
+            raise ValueError("The model requested an unsupported tool type")
+        calls.append(ToolCall(call.id, call.function.name, call.function.arguments))
+    content = reply.content or ""
+    if not calls and not content.strip():
         raise ValueError("The model returned no text")
-    return reply.content
+    return Message(
+        "assistant",
+        content,
+        tool_calls=tuple(calls),
+        reasoning_content=getattr(reply, "reasoning_content", None),
+    )
